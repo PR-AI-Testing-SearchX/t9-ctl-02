@@ -27,6 +27,7 @@ import {
 	extractManifest,
 	findNodeBuiltinImports,
 	findBuildOutput,
+	findSourceExports,
 	resolveSourceEntry,
 	calculateDirectorySize,
 	createTarball,
@@ -37,7 +38,7 @@ import {
 	ICON_SIZE,
 } from "./bundle-utils.js";
 
-const TS_EXT_RE = /\.tsx?$/;
+const TS_EXT_RE = /\.(tsx?|[mc]?js)$/;
 const SLASH_RE = /\//g;
 const LEADING_AT_RE = /^@/;
 const emdash_SCOPE_RE = /^@emdash-cms\//;
@@ -162,6 +163,8 @@ export const bundleCommand = defineCommand({
 		const tmpDir = join(pluginDir, ".emdash-bundle-tmp");
 
 		try {
+			// Clean up any stale temp directory from a previous failed run
+			await rm(tmpDir, { recursive: true, force: true });
 			await mkdir(tmpDir, { recursive: true });
 
 			// Build main entry to extract manifest.
@@ -494,6 +497,20 @@ export const bundleCommand = defineCommand({
 
 			consola.start("Validating bundle...");
 			let hasErrors = false;
+
+			// Check that package.json exports point to built files, not source.
+			// Plugins published to npm with source exports will break site builds
+			// because the sandbox module generator embeds the resolved file as-is.
+			if (pkg.exports) {
+				for (const issue of findSourceExports(pkg.exports)) {
+					consola.error(
+						`Export "${issue.exportPath}" points to source (${issue.resolvedPath}). ` +
+							`Package exports must point to built files (e.g. dist/*.mjs). ` +
+							`Add a build step and update the exports map.`,
+					);
+					hasErrors = true;
+				}
+			}
 
 			// Check for Node.js builtins in backend.js
 			const backendPath = join(bundleDir, "backend.js");
